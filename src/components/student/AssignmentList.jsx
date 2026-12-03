@@ -3,7 +3,9 @@ import assignmentService from '../../services/assignmentService';
 
 const AssignmentList = () => {
   const [assignments, setAssignments] = useState([]);
+  const [submissions, setSubmissions] = useState({}); // assignmentId -> submission
   const [loading, setLoading]         = useState(true);
+  const [error, setError]             = useState('');
   const [uploading, setUploading]     = useState(null); // assignmentId
   const fileRefs                      = useRef({});
 
@@ -13,10 +15,31 @@ const AssignmentList = () => {
 
   const fetchAssignments = async () => {
     try {
-      const res = await assignmentService.getStudentAssignments();
-      setAssignments(res.data.assignments);
-    } catch (error) {
-      console.error(error);
+      // backend returns a plain array — tolerate { assignments: [...] } too
+      const [res, subRes] = await Promise.all([
+        assignmentService.getStudentAssignments(),
+        assignmentService.getMySubmissions().catch(() => null),
+      ]);
+
+      const rows = res.data?.assignments ?? res.data;
+      setAssignments(Array.isArray(rows) ? rows : []);
+      setError('');
+
+      // map ស្នាដៃដែលបានដាក់រួច (backend order by createdAt DESC → យកថ្មីបំផុត)
+      const subRows = subRes?.data?.submissions ?? subRes?.data;
+      const map = {};
+      if (Array.isArray(subRows)) {
+        subRows.forEach(sub => {
+          if (sub?.assignmentId === undefined || sub?.assignmentId === null) return;
+          const key = String(sub.assignmentId);
+          if (!map[key]) map[key] = sub;
+        });
+      }
+      setSubmissions(map);
+    } catch (err) {
+      console.error(err);
+      setAssignments([]);
+      setError(err.response?.data?.message || 'មិនអាចទាញកិច្ចការបានទេ');
     } finally {
       setLoading(false);
     }
@@ -46,12 +69,20 @@ const AssignmentList = () => {
     <div className="space-y-4">
       <h2 className="text-xl font-bold text-gray-800">កិច្ចការរបស់ខ្ញុំ</h2>
 
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3">
+          {error}
+        </div>
+      )}
+
       {assignments.length === 0 ? (
         <p className="text-center text-gray-400 py-8">មិនទាន់មានកិច្ចការ</p>
       ) : (
         assignments.map(assignment => {
-          const submitted = assignment.Submissions?.length > 0;
-          const overdue   = isOverdue(assignment.dueDate);
+          const sub        = assignment.Submissions?.[0] ?? submissions[String(assignment.id)];
+          const submitted  = Boolean(sub);
+          const overdue    = isOverdue(assignment.dueDate);
+          const subjectName = assignment.subjectName || assignment.Subject?.name;
 
           return (
             <div key={assignment.id} className="bg-white rounded-xl shadow p-5">
@@ -60,7 +91,7 @@ const AssignmentList = () => {
               <div className="flex items-start justify-between mb-2">
                 <div>
                   <h3 className="font-semibold text-gray-800">{assignment.title}</h3>
-                  <p className="text-sm text-blue-600">{assignment.Subject?.name}</p>
+                  {subjectName && <p className="text-sm text-blue-600">{subjectName}</p>}
                 </div>
                 <span className={`text-xs px-2 py-1 rounded-full font-medium ${
                   submitted
@@ -81,7 +112,7 @@ const AssignmentList = () => {
               {/* Info */}
               <div className="flex gap-4 text-xs text-gray-500 mb-4">
                 <span>📅 {new Date(assignment.dueDate).toLocaleString('km-KH')}</span>
-                <span>⭐ {assignment.totalPoints} ពិន្ទុ</span>
+                <span>⭐ {assignment.totalPoints ?? assignment.points ?? '—'} ពិន្ទុ</span>
               </div>
 
               {/* Upload — បង្ហាញតែពេលមិនទាន់ submit */}
@@ -104,14 +135,14 @@ const AssignmentList = () => {
               )}
 
               {/* Grade Result */}
-              {submitted && assignment.Submissions[0].status === 'graded' && (
+              {submitted && sub.status === 'graded' && (
                 <div className="bg-green-50 border border-green-200 rounded-lg p-3 mt-2">
                   <p className="text-sm font-medium text-green-800">
-                    ពិន្ទុ៖ {assignment.Submissions[0].grade} / {assignment.totalPoints}
+                    ពិន្ទុ៖ {sub.grade} / {assignment.totalPoints}
                   </p>
-                  {assignment.Submissions[0].feedback && (
+                  {sub.feedback && (
                     <p className="text-sm text-green-700 mt-1">
-                      មតិ៖ {assignment.Submissions[0].feedback}
+                      មតិ៖ {sub.feedback}
                     </p>
                   )}
                 </div>
