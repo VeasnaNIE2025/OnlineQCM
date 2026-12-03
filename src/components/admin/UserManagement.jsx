@@ -146,7 +146,13 @@ const UserManagement = () => {
   // ✅ ទាញសារ error ពី response (គាំទ្រទាំង JSON និង Blob ព្រោះ template ใช้ responseType: 'blob')
   const getErrorMessage = async (error, fallback) => {
     const data = error?.response?.data;
-    if (!data) return error?.message || fallback;
+    if (!data) {
+      // គ្មាន response = ការតភ្ជាប់បរាជ័យ (Network Error) — បង្ហាញសារដែលអានបាន
+      if (error?.code === 'ERR_NETWORK') {
+        return `${fallback} — ការតភ្ជាប់ទៅ server បរាជ័យ សូមព្យាយាមម្តងទៀត`;
+      }
+      return error?.message || fallback;
+    }
     if (typeof data === 'string') return data;
     if (typeof Blob !== 'undefined' && data instanceof Blob) {
       try {
