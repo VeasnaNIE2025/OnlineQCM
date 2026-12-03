@@ -79,7 +79,11 @@ const AssignmentList = () => {
         <p className="text-center text-gray-400 py-8">មិនទាន់មានកិច្ចការ</p>
       ) : (
         assignments.map(assignment => {
-          const sub        = assignment.Submissions?.[0] ?? submissions[String(assignment.id)];
+          const sub = assignment.Submissions?.[0]
+            ?? submissions[String(assignment.id)]
+            ?? (assignment.submissionId
+                  ? { status: assignment.submissionStatus, grade: assignment.grade, feedback: assignment.feedback }
+                  : null);
           const submitted  = Boolean(sub);
           const overdue    = isOverdue(assignment.dueDate);
           const subjectName = assignment.subjectName || assignment.Subject?.name;
