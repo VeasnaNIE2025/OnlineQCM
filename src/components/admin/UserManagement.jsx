@@ -143,11 +143,30 @@ const UserManagement = () => {
     }
   };
 
+  // ✅ ទាញសារ error ពី response (គាំទ្រទាំង JSON និង Blob ព្រោះ template ใช้ responseType: 'blob')
+  const getErrorMessage = async (error, fallback) => {
+    const data = error?.response?.data;
+    if (!data) return error?.message || fallback;
+    if (typeof data === 'string') return data;
+    if (typeof Blob !== 'undefined' && data instanceof Blob) {
+      try {
+        const text = await data.text();
+        const parsed = JSON.parse(text);
+        return parsed?.message || fallback;
+      } catch {
+        return fallback;
+      }
+    }
+    return data.message || fallback;
+  };
+
   // 📥 Export template
   const handleDownloadTemplate = async () => {
     try {
       const data = await userService.downloadTemplate();
-      const url = window.URL.createObjectURL(new Blob([data]));
+      const url = window.URL.createObjectURL(new Blob([data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      }));
       const link = document.createElement('a');
       link.href = url;
       link.setAttribute('download', 'user_import_template.xlsx');
@@ -156,8 +175,9 @@ const UserManagement = () => {
       link.remove();
       window.URL.revokeObjectURL(url);
       toast.success('ទាញយក template បានជោគជ័យ');
-    } catch {
-      toast.error('មិនអាចទាញយក template បានទេ');
+    } catch (error) {
+      // ✅ responseType = blob → ត្រូវអាន JSON error ចេញពី blob
+      toast.error(await getErrorMessage(error, 'មិនអាចទាញយក template បានទេ'));
     }
   };
 
@@ -171,10 +191,15 @@ const UserManagement = () => {
       toast.success(result.message);
       loadUsers();
       if (result.details?.errors?.length) {
+        const firstError = result.details.errors[0];
+        toast.error(
+          `${result.details.errors.length} ជួរមិនអាច import បាន — ជួរទី ${firstError.row}: ${firstError.error}`,
+          { duration: 6000 }
+        );
         console.warn('Import errors:', result.details.errors);
       }
     } catch (error) {
-      toast.error(error.response?.data?.message || 'បរាជ័យក្នុងការ import');
+      toast.error(await getErrorMessage(error, 'បរាជ័យក្នុងការ import'));
     } finally {
       setImporting(false);
       e.target.value = '';
@@ -280,7 +305,8 @@ const UserManagement = () => {
                       <td>
                         {user.role === 'student' ? (
                           <span className="badge bg-info text-dark">
-                            {user.Class?.name || '—'}
+                            {/* ✅ Worker ផ្ញើ className (flat) — Sequelize ផ្ញើ Class.name (nested) */}
+                            {user.Class?.name || user.className || '—'}
                           </span>
                         ) : (
                           <span className="text-muted small">—</span>

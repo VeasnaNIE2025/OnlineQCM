@@ -9,12 +9,13 @@ const ClassSubjectManager = () => {
   const [selectedClass, setSelectedClass] = useState(null);
   const [assignedSubjectIds, setAssignedSubjectIds] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     loadData();
   }, []);
 
-  const loadData = async () => {
+  const loadData = async (keepClassId = null) => {
     try {
       setLoading(true);
       const [classesData, subjectsData] = await Promise.all([
@@ -24,8 +25,10 @@ const ClassSubjectManager = () => {
       setClasses(classesData);
       setSubjects(subjectsData.filter(s => s.isActive));
       if (classesData.length > 0) {
-        setSelectedClass(classesData[0]);
-        setAssignedSubjectIds(classesData[0].Subjects?.map(s => s.id) || []);
+        // ✅ រក្សាថ្នាក់ដែលកំពុងជ្រើសរើស បន្ទាប់ពី reload (មិនលោតត្រឡប់ទៅថ្នាក់ដំបូង)
+        const target = classesData.find(c => c.id === Number(keepClassId)) || classesData[0];
+        setSelectedClass(target);
+        setAssignedSubjectIds(target.Subjects?.map(s => s.id) || []);
       }
     } catch (error) {
       console.error(error);
@@ -50,12 +53,17 @@ const ClassSubjectManager = () => {
   const handleSave = async () => {
     if (!selectedClass) return;
     try {
-      await classSubjectService.assignSubjectsToClass(selectedClass.id, assignedSubjectIds);
-      toast.success('រក្សាទុកបានជោគជ័យ');
-      // Reload to reflect changes
-      await loadData();
+      setSaving(true);
+      const result = await classSubjectService.assignSubjectsToClass(selectedClass.id, assignedSubjectIds);
+      toast.success(result?.message || 'រក្សាទុកបានជោគជ័យ');
+      // Reload to reflect changes (រក្សាថ្នាក់ដែលកំពុងជ្រើសរើស)
+      await loadData(selectedClass.id);
     } catch (error) {
-      toast.error('មានបញ្ហា សូមព្យាយាមម្តងទៀត');
+      console.error(error);
+      // ✅ បង្ហាញមូលហេតុពិតពី backend ជំនួសសារ generic
+      toast.error(error.response?.data?.message || 'មានបញ្ហា សូមព្យាយាមម្តងទៀត');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -111,8 +119,15 @@ const ClassSubjectManager = () => {
                 </div>
               ))}
             </div>
-            <button className="btn btn-primary mt-3" onClick={handleSave}>
-              រក្សាទុកការកំណត់
+            <button className="btn btn-primary mt-3" onClick={handleSave} disabled={saving}>
+              {saving ? (
+                <>
+                  <span className="spinner-border spinner-border-sm me-2" role="status" />
+                  កំពុងរក្សាទុក...
+                </>
+              ) : (
+                'រក្សាទុកការកំណត់'
+              )}
             </button>
           </div>
         </div>
