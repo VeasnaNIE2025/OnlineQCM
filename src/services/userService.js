@@ -41,4 +41,20 @@ const importUsers = async (file) => {
   return response.data;
 };
 
-export default { getUsers, getUserById, createUser, updateUser, deleteUser , downloadTemplate, importUsers};
+// 🆕 Import ជា JSON batch — browser អាន Excel + hash password ស្រាប់
+// (ជៀសវាង CPU limit 10ms របស់ Cloudflare Workers Free → គ្មាន error 503)
+const importUsersBatch = async (users) => {
+  const response = await api.post('/admin/users/import-batch', { users });
+  return response.data;
+};
+
+export default {
+  getUsers,
+  getUserById,
+  createUser,
+  updateUser,
+  deleteUser,
+  downloadTemplate,
+  importUsers,
+  importUsersBatch,
+};

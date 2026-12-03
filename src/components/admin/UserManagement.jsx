@@ -5,6 +5,7 @@ import {
   FaToggleOn, FaToggleOff, FaFileExcel, FaUpload, FaDownload, FaCheckCircle
 } from 'react-icons/fa';
 import * as XLSX from 'xlsx';
+import * as bcrypt from 'bcryptjs';
 import toast from 'react-hot-toast';
 import userService from '../../services/userService';
 import api from '../../services/api';
@@ -17,6 +18,7 @@ const UserManagement = () => {
   const [showModal, setShowModal] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState({ done: 0, total: 0 });
   const [importResult, setImportResult] = useState(null); // { message, totalRows, success[], errors[] }
   const [classFilter, setClassFilter] = useState('all');
   const fileInputRef = useRef(null);
@@ -148,11 +150,15 @@ const UserManagement = () => {
 
   // ✅ ទាញសារ error ពី response (គាំទ្រទាំង JSON និង Blob ព្រោះ template ใช้ responseType: 'blob')
   const getErrorMessage = async (error, fallback) => {
+    // 503 = Cloudflare Worker លើស CPU/time limit (ឬ server មិនអាចបម្រើបាន)
+    if (error?.response?.status === 503) {
+      return `${fallback} — server មិនអាចដំណើរការបាន (503) សូមបំបែកឯកសារជាក្រុមតូច រួចព្យាយាមម្តងទៀត`;
+    }
     const data = error?.response?.data;
     if (!data) {
       // គ្មាន response = ការតភ្ជាប់បរាជ័យ (Network Error) — បង្ហាញសារដែលអានបាន
       if (error?.code === 'ERR_NETWORK') {
-        return `${fallback} — ការតភ្ជាប់ទៅ server បរាជ័យ សូមព្យាយាមម្តងទៀត`;
+        return `${fallback} — server មិនឆ្លើយតប (អាច 503: លើស CPU limit ឬ network ដាច់) សូមព្យាយាមម្តងទៀត`;
       }
       return error?.message || fallback;
     }
@@ -169,53 +175,160 @@ const UserManagement = () => {
     return data.message || fallback;
   };
 
-  // 📥 Export template
-  const handleDownloadTemplate = async () => {
+  // 📥 Export template — បង្កើតនៅ browser (មិនរត់ xlsx ក្នុង Worker → គ្មាន 503)
+  const handleDownloadTemplate = () => {
     try {
-      const data = await userService.downloadTemplate();
-      const url = window.URL.createObjectURL(new Blob([data], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', 'user_import_template.xlsx');
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      const wb = XLSX.utils.book_new();
+
+      // ── Sheet 1: Template ──────────────────────────────
+      const templateData = [
+        ['username', 'email', 'password', 'fullName', 'role', 'classId', 'isActive'],
+        ['student01', 'student01@school.com', '123456', 'សុខ វុទ្ធី', 'student', 1, 1],
+        ['teacher01', 'teacher01@school.com', '123456', 'គ្រូ សុភា', 'teacher', '', 1],
+      ];
+      const templateSheet = XLSX.utils.aoa_to_sheet(templateData);
+      templateSheet['!cols'] = [
+        { wch: 15 }, { wch: 25 }, { wch: 12 },
+        { wch: 20 }, { wch: 10 }, { wch: 10 }, { wch: 10 },
+      ];
+      XLSX.utils.book_append_sheet(wb, templateSheet, 'Template');
+
+      // ── Sheet 2: Classes Reference ─────────────────────
+      const classData = [
+        ['classId', 'ឈ្មោះថ្នាក់'],
+        ...classes.map(c => [c.id, c.name]),
+      ];
+      const classSheet = XLSX.utils.aoa_to_sheet(classData);
+      classSheet['!cols'] = [{ wch: 10 }, { wch: 15 }];
+      XLSX.utils.book_append_sheet(wb, classSheet, 'Classes');
+
+      // ── Sheet 3: Instructions ──────────────────────────
+      const instructions = [
+        ['ការណែនាំការបំពេញទិន្នន័យ'],
+        [''],
+        ['Column', 'ការណែនាំ', 'ចាំបាច់'],
+        ['username', 'ឈ្មោះអ្នកប្រើប្រាស់ (មិនអាចដូចគ្នា)', 'បាទ/ចាស'],
+        ['email', 'អ៊ីមែល (មិនអាចដូចគ្នា)', 'បាទ/ចាស'],
+        ['password', 'ពាក្យសម្ងាត់ (យ៉ាងតិច 6 តួ)', 'បាទ/ចាស'],
+        ['fullName', 'ឈ្មោះពេញ (ភាសាខ្មែរ ឬ អង់គ្លេស)', 'បាទ/ចាស'],
+        ['role', 'student / teacher / admin', 'បាទ/ចាស'],
+        ['classId', 'ID ថ្នាក់ (មើលក្នុង Sheet "Classes") — សម្រាប់ student ប៉ុណ្ណោះ', 'អត់'],
+        ['isActive', '1 = សកម្ម, 0 = បិទ', 'អត់ (default: 1)'],
+        [''],
+        ['ចំណាំ', 'អាច import បានត្រឹម 300 ជួរក្នុងមួយដង (បើច្រើន សូមបំបែកជាច្រើនឯកសារ)', ''],
+      ];
+      const instrSheet = XLSX.utils.aoa_to_sheet(instructions);
+      instrSheet['!cols'] = [{ wch: 12 }, { wch: 55 }, { wch: 15 }];
+      XLSX.utils.book_append_sheet(wb, instrSheet, 'ការណែនាំ');
+
+      XLSX.writeFile(wb, 'user_import_template.xlsx');
       toast.success('ទាញយក template បានជោគជ័យ');
-    } catch (error) {
-      // ✅ responseType = blob → ត្រូវអាន JSON error ចេញពី blob
-      toast.error(await getErrorMessage(error, 'មិនអាចទាញយក template បានទេ'));
+    } catch {
+      toast.error('មិនអាចទាញយក template បានទេ');
     }
   };
 
   // 📤 Import Excel
+  // ⚡ Cloudflare Workers Free = CPU limit 10ms/request → បើ server parse Excel ឬ bcrypt hash
+  // នោះ request នឹង 503 (គ្មាន CORS header → browser រាយ net::ERR_FAILED / CORS error)
+  // ✅ ដូច្នេះ browser អាន Excel + hash password ស្រាប់ រួចផ្ញើទៅ /users/import-batch ជា batch តូចៗ
+  const BCRYPT_ROUNDS = 10;      // ដូច backend (login ដំណើរការធម្មតា)
+  const IMPORT_BATCH_SIZE = 20;  // ចំនួនជួរ/request — ត្រូវនឹង limit 25 របស់ backend
+
   const handleFileChange = async (e) => {
     const file = e.target.files[0];
+    e.target.value = ''; // អនុញ្ញាតឱ្យជ្រើសឯកសារដូចគ្នាម្តងទៀត
     if (!file) return;
+
     setImporting(true);
+    setImportProgress({ done: 0, total: 0 });
+    let done = 0;
+
     try {
-      const result = await userService.importUsers(file);
-      const success = result.details?.success || [];
-      const errors  = result.details?.errors  || [];
+      // ១) អាន Excel នៅ browser (មិនផ្ញើឯកសារទៅ server → គ្មាន CPU លើ Worker)
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: 'array' });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      if (!sheet) throw new Error('មិនឃើញ Sheet ក្នុងឯកសារ');
+
+      const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+      if (rows.length === 0) throw new Error('មិនមានទិន្នន័យក្នុងឯកសារ');
+      if (rows.length > 300) throw new Error('អាច import បានត្រឹម 300 ជួរក្នុងមួយដង សូមបំបែកឯកសារ');
+
+      const total = rows.length;
+      setImportProgress({ done: 0, total });
+
+      // ២) hash ពាក្យសម្ងាត់ (cache: លេខសម្ងាត់ដូចគ្នា → hash តែម្តង)
+      const hashCache = new Map();
+      const records = [];
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i] || {};
+        const password = String(row.password ?? '').trim();
+        if (!hashCache.has(password)) {
+          hashCache.set(password, password ? await bcrypt.hash(password, BCRYPT_ROUNDS) : '');
+        }
+        records.push({
+          row: i + 2, // +2 ព្រោះជួរទី 1 ជា header
+          username: String(row.username ?? '').trim(),
+          email: String(row.email ?? '').trim(),
+          fullName: String(row.fullName ?? '').trim(),
+          role: String(row.role ?? '').trim(),
+          classId: row.classId ?? '',
+          className: String(row.className ?? '').trim(),
+          isActive: row.isActive ?? 1,
+          passwordLength: password.length,
+          passwordHash: hashCache.get(password),
+        });
+        setImportProgress({ done: 0, total, phase: 'hash', hashed: i + 1 });
+        // បញ្ចេញ UI thread ម្តងម្កាល ដើម្បីកុំឱ្យ browser គាំងពេល hash ច្រើន
+        if (i % 5 === 0) await new Promise(r => setTimeout(r, 0));
+      }
+
+      // ៣) ផ្ញើជា batch តូចៗ (backend query 2 ដង + insert 1 ដង ក្នុងមួយ batch)
+      // សាកម្តងទៀត (1 ដង) បើ network ដាច់បណ្តោះអាសន្ន — មិនឱ្យ import ខូចកណ្តាល
+      const sendBatch = async (chunk, attempt = 0) => {
+        try {
+          return await userService.importUsersBatch(chunk);
+        } catch (err) {
+          const retryable = !err?.response || err?.code === 'ERR_NETWORK' || err?.response?.status === 503;
+          if (attempt < 1 && retryable) {
+            await new Promise(r => setTimeout(r, 800));
+            return sendBatch(chunk, attempt + 1);
+          }
+          throw err;
+        }
+      };
+
+      const success = [];
+      const errors = [];
+      for (let start = 0; start < records.length; start += IMPORT_BATCH_SIZE) {
+        const chunk = records.slice(start, start + IMPORT_BATCH_SIZE);
+        const result = await sendBatch(chunk);
+        success.push(...(result.details?.success || []));
+        errors.push(...(result.details?.errors || []));
+        done = Math.min(start + IMPORT_BATCH_SIZE, total);
+        setImportProgress({ done, total });
+      }
+
       setImportResult({
-        message: result.message,
-        totalRows: result.totalRows ?? (success.length + errors.length),
+        message: `ជោគជ័យ ${success.length} នាក់, បរាជ័យ ${errors.length}`,
+        totalRows: total,
         success,
         errors,
       });
       if (errors.length === 0) {
-        toast.success(result.message);
+        toast.success(`បញ្ចូលជោគជ័យ ${success.length} នាក់`);
       } else {
         toast.error(`${errors.length} ជួរមិនអាច import បាន — មើលបញ្ជីលម្អិតខាងក្រោម`, { duration: 6000 });
       }
       loadUsers();
     } catch (error) {
-      toast.error(await getErrorMessage(error, 'បរាជ័យក្នុងការ import'));
+      // បើដាច់កណ្តាល បង្ហាញថាចូលរួចប៉ុន្មានជួរ (ដើម្បីកុំ import ស្ទួន)
+      const partial = done > 0 ? ` (បានដំណើរការ ${done} ជួរ — សូមពិនិត្យបញ្ជីមុន import ម្តងទៀត)` : '';
+      toast.error(`${await getErrorMessage(error, 'បរាជ័យក្នុងការ import')}${partial}`, { duration: 8000 });
+      if (done > 0) loadUsers();
     } finally {
       setImporting(false);
-      e.target.value = '';
     }
   };
 
@@ -277,8 +390,23 @@ const UserManagement = () => {
           <button className="btn btn-outline-success" onClick={handleDownloadTemplate}>
             <FaFileExcel className="me-2" /> ទាញយក Template
           </button>
-          <button className="btn btn-outline-info" onClick={() => fileInputRef.current.click()}>
-            <FaUpload className="me-2" /> Import Excel
+          <button
+            className="btn btn-outline-info"
+            onClick={() => fileInputRef.current.click()}
+            disabled={importing}
+          >
+            {importing ? (
+              <>
+                <span className="spinner-border spinner-border-sm me-2" role="status" />
+                {importProgress.total === 0
+                  ? 'កំពុងអានឯកសារ...'
+                  : importProgress.phase === 'hash'
+                    ? `កំពុងរៀបចំ ${importProgress.hashed || 0}/${importProgress.total}`
+                    : `កំពុង import ${importProgress.done}/${importProgress.total}`}
+              </>
+            ) : (
+              <><FaUpload className="me-2" /> Import Excel</>
+            )}
           </button>
           <input
             type="file"
