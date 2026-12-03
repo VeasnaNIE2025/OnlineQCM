@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   FaEdit, FaTrash, FaPlus, FaSearch,
   FaUserGraduate, FaChalkboardTeacher, FaUserShield,
-  FaToggleOn, FaToggleOff, FaFileExcel, FaUpload
+  FaToggleOn, FaToggleOff, FaFileExcel, FaUpload, FaDownload, FaCheckCircle
 } from 'react-icons/fa';
+import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
 import userService from '../../services/userService';
 import api from '../../services/api';
@@ -16,6 +17,8 @@ const UserManagement = () => {
   const [showModal, setShowModal] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState(null); // { message, totalRows, success[], errors[] }
+  const [classFilter, setClassFilter] = useState('all');
   const fileInputRef = useRef(null);
 
   const [formData, setFormData] = useState({
@@ -194,16 +197,20 @@ const UserManagement = () => {
     setImporting(true);
     try {
       const result = await userService.importUsers(file);
-      toast.success(result.message);
-      loadUsers();
-      if (result.details?.errors?.length) {
-        const firstError = result.details.errors[0];
-        toast.error(
-          `${result.details.errors.length} ជួរមិនអាច import បាន — ជួរទី ${firstError.row}: ${firstError.error}`,
-          { duration: 6000 }
-        );
-        console.warn('Import errors:', result.details.errors);
+      const success = result.details?.success || [];
+      const errors  = result.details?.errors  || [];
+      setImportResult({
+        message: result.message,
+        totalRows: result.totalRows ?? (success.length + errors.length),
+        success,
+        errors,
+      });
+      if (errors.length === 0) {
+        toast.success(result.message);
+      } else {
+        toast.error(`${errors.length} ជួរមិនអាច import បាន — មើលបញ្ជីលម្អិតខាងក្រោម`, { duration: 6000 });
       }
+      loadUsers();
     } catch (error) {
       toast.error(await getErrorMessage(error, 'បរាជ័យក្នុងការ import'));
     } finally {
@@ -212,11 +219,43 @@ const UserManagement = () => {
     }
   };
 
-  const filteredUsers = users.filter(u =>
-    u.fullName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    u.username?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    u.email?.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  // 🧾 ទាញយកបញ្ជីជួរដែល import បរាជ័យ (ដើម្បីដឹងថាបាត់សិស្សណា)
+  const handleExportImportErrors = () => {
+    try {
+      const errors = importResult?.errors || [];
+      const rows = errors.map(err => ({
+        'ជួរក្នុង Excel': err.row,
+        'ឈ្មោះពេញ': err.fullName || '',
+        'ឈ្មោះអ្នកប្រើ': err.username || '',
+        'អ៊ីមែល': err.email || '',
+        'មូលហេតុ': err.error || '',
+      }));
+      if (!rows.length) {
+        rows.push({ 'ជួរក្នុង Excel': '', 'ឈ្មោះពេញ': 'គ្មានជួរបរាជ័យ', 'ឈ្មោះអ្នកប្រើ': '', 'អ៊ីមែល': '', 'មូលហេតុ': '' });
+      }
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'ជួរបរាជ័យ');
+      XLSX.writeFile(wb, `import_បរាជ័យ_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      toast.success('ទាញយកបញ្ជីបរាជ័យបានជោគជ័យ');
+    } catch {
+      toast.error('មិនអាចទាញយកឯកសារបានទេ');
+    }
+  };
+
+  const filteredUsers = users.filter(u => {
+    // 🏫 តម្រងតាមថ្នាក់
+    if (classFilter === 'none') {
+      if (u.classId) return false;
+    } else if (classFilter !== 'all' && String(u.classId) !== String(classFilter)) {
+      return false;
+    }
+    return (
+      u.fullName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      u.username?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      u.email?.toLowerCase().includes(searchTerm.toLowerCase())
+    );
+  });
 
   if (loading) {
     return (
@@ -255,19 +294,39 @@ const UserManagement = () => {
         </div>
       </div>
 
-      {/* Search bar */}
+      {/* Search bar + class filter */}
       <div className="card shadow-sm mb-4">
         <div className="card-body">
-          <div className="input-group">
-            <span className="input-group-text bg-white"><FaSearch className="text-muted" /></span>
-            <input
-              type="text"
-              className="form-control"
-              placeholder="ស្វែងរកតាមឈ្មោះ អ៊ីមែល ឬឈ្មោះអ្នកប្រើប្រាស់..."
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-            />
+          <div className="row g-2">
+            <div className="col-md-8">
+              <div className="input-group">
+                <span className="input-group-text bg-white"><FaSearch className="text-muted" /></span>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="ស្វែងរកតាមឈ្មោះ អ៊ីមែល ឬឈ្មោះអ្នកប្រើប្រាស់..."
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="col-md-4">
+              <select
+                className="form-select"
+                value={classFilter}
+                onChange={e => setClassFilter(e.target.value)}
+              >
+                <option value="all">— ថ្នាក់ទាំងអស់ —</option>
+                {classes.map(cls => (
+                  <option key={cls.id} value={cls.id}>{cls.name}</option>
+                ))}
+                <option value="none">គ្មានថ្នាក់</option>
+              </select>
+            </div>
           </div>
+          <p className="text-muted small mb-0 mt-2">
+            បង្ហាញ <strong>{filteredUsers.length}</strong> / {users.length} នាក់
+          </p>
         </div>
       </div>
 
@@ -418,6 +477,83 @@ const UserManagement = () => {
                   <button type="submit" className="btn btn-primary">{editingUser ? 'រក្សាទុក' : 'បង្កើត'}</button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 📋 Import result modal — បង្ហាញជួរដែលមិនចូល ដើម្បីដឹងថាបាត់សិស្សណា */}
+      {importResult && (
+        <div className="modal show d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
+          <div className="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+            <div className="modal-content">
+              <div className="modal-header">
+                <h5 className="modal-title">📋 លទ្ធផល Import</h5>
+                <button type="button" className="btn-close" onClick={() => setImportResult(null)} />
+              </div>
+              <div className="modal-body">
+                <div className="row g-2 mb-3">
+                  <div className="col-4">
+                    <div className="border rounded p-2 text-center">
+                      <div className="text-muted small">ជួរសរុប</div>
+                      <div className="h5 mb-0">{importResult.totalRows}</div>
+                    </div>
+                  </div>
+                  <div className="col-4">
+                    <div className="border rounded p-2 text-center">
+                      <div className="text-muted small">ជោគជ័យ</div>
+                      <div className="h5 mb-0 text-success">{importResult.success.length}</div>
+                    </div>
+                  </div>
+                  <div className="col-4">
+                    <div className="border rounded p-2 text-center">
+                      <div className="text-muted small">បរាជ័យ</div>
+                      <div className="h5 mb-0 text-danger">{importResult.errors.length}</div>
+                    </div>
+                  </div>
+                </div>
+
+                {importResult.errors.length === 0 ? (
+                  <div className="alert alert-success mb-0">
+                    <FaCheckCircle className="me-2" />សិស្សទាំងអស់ចូលគ្រប់ 🎉
+                  </div>
+                ) : (
+                  <>
+                    <div className="alert alert-warning py-2">
+                      ជួរខាងក្រោមមិនចូល។ សូមកែឯកសារ Excel តាមមូលហេតុ រួច import ម្តងទៀត
+                      — ជួរដែលចូលរួចនឹងបង្ហាញ «មានរួចហើយ» ហើយជួរដែលនៅសល់នឹងចូលជាក្រុមតែម្តង។
+                    </div>
+                    <div className="table-responsive" style={{ maxHeight: 320 }}>
+                      <table className="table table-sm table-bordered mb-0">
+                        <thead className="table-light">
+                          <tr>
+                            <th style={{ width: 70 }}>ជួរ</th>
+                            <th>ឈ្មោះ / Username</th>
+                            <th>អ៊ីមែល</th>
+                            <th>មូលហេតុ</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {importResult.errors.map((err, i) => (
+                            <tr key={i}>
+                              <td>{err.row}</td>
+                              <td>{err.fullName || err.username || '—'}</td>
+                              <td className="small">{err.email || '—'}</td>
+                              <td className="small text-danger">{err.error}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="modal-footer">
+                <button className="btn btn-outline-success" onClick={handleExportImportErrors}>
+                  <FaDownload className="me-2" /> ទាញយកបញ្ជីបរាជ័យ (Excel)
+                </button>
+                <button className="btn btn-primary" onClick={() => setImportResult(null)}>បិទ</button>
+              </div>
             </div>
           </div>
         </div>

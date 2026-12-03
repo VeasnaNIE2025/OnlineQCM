@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { FaChartLine, FaUsers, FaBook, FaQuestionCircle, FaTrophy, FaClock, FaFileExcel, FaFilePdf } from 'react-icons/fa';
+import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
 import reportService from '../../services/reportService';
 import examService from '../../services/examService';
@@ -21,8 +22,12 @@ const Reports = () => {
   const [exams, setExams]                           = useState([]);
   const [selectedExam, setSelectedExam]             = useState('');
   const [pdfLoading, setPdfLoading]                 = useState(null); // resultId being downloaded
+  // 🎓 សិស្សតាមថ្នាក់
+  const [classReport, setClassReport]               = useState({ classes: [], students: [], totalStudents: 0, noClass: 0 });
+  const [selectedClass, setSelectedClass]           = useState('all');
+  const [classSearch, setClassSearch]               = useState('');
 
-  useEffect(() => { loadAllData(); }, []);
+  useEffect(() => { loadAllData(); loadClassReport(); }, []);
 
   useEffect(() => {
     loadExamResults(selectedExam || null);
@@ -62,6 +67,14 @@ const Reports = () => {
     } catch {}
   };
 
+  // 🎓 ផ្ទុកបញ្ជីសិស្សតាមថ្នាក់ (ដាច់ដោយឡែក ដើម្បីកុំឱ្យប៉ះពាល់ tab ផ្សេង)
+  const loadClassReport = async () => {
+    try {
+      const data = await reportService.getClassStudents();
+      setClassReport(data);
+    } catch { /* silent */ }
+  };
+
   const getScoreColor = (val) => {
     const v = parseFloat(val || 0);
     if (v >= 70) return 'success';
@@ -72,6 +85,42 @@ const Reports = () => {
   const formatDate = (date) => date ? new Date(date).toLocaleString('km-KH') : '';
 
   // ── Excel handlers ──
+  const getClassName = (classId) =>
+    classReport.classes.find(c => String(c.id) === String(classId))?.name || '—';
+
+  const classStudentsList = classReport.students.filter(s => {
+    if (selectedClass === 'none') { if (s.classId) return false; }
+    else if (selectedClass !== 'all' && String(s.classId) !== String(selectedClass)) return false;
+    const q = classSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (s.fullName || '').toLowerCase().includes(q)
+      || (s.username || '').toLowerCase().includes(q)
+      || (s.email || '').toLowerCase().includes(q);
+  });
+
+  const handleExportClassStudents = () => {
+    try {
+      const rows = classStudentsList.map((s, i) => ({
+        '#': i + 1,
+        'ឈ្មោះពេញ': s.fullName || '',
+        'ឈ្មោះអ្នកប្រើ': s.username || '',
+        'អ៊ីមែល': s.email || '',
+        'ថ្នាក់': getClassName(s.classId),
+        'ស្ថានភាព': s.isActive ? 'សកម្ម' : 'បិទ',
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ '#': '', 'ឈ្មោះពេញ': 'មិនមានទិន្នន័យ' }]);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'សិស្សតាមថ្នាក់');
+      const clsLabel = selectedClass === 'all'
+        ? 'ទាំងអស់'
+        : (selectedClass === 'none' ? 'គ្មានថ្នាក់' : getClassName(selectedClass));
+      XLSX.writeFile(wb, `សិស្សថ្នាក់_${clsLabel}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      toast.success('ទាញយកបានជោគជ័យ!');
+    } catch {
+      toast.error('មិនអាចទាញយកឯកសារបានទេ');
+    }
+  };
+
   const handleExportExamResults = async () => {
     try {
       toast.loading('កំពុងទាញយក...', { id: 'export' });
@@ -133,6 +182,7 @@ const Reports = () => {
           { key: 'student-performance', label: 'ដំណើរការសិស្ស',     icon: <FaUsers className="me-2" /> },
           { key: 'subject-performance', label: 'ដំណើរការមុខវិជ្ជា',  icon: <FaBook className="me-2" /> },
           { key: 'top-students',        label: 'សិស្សពូកែ',         icon: <FaTrophy className="me-2" /> },
+          { key: 'class-students',      label: 'សិស្សតាមថ្នាក់',    icon: <FaUsers className="me-2" /> },
         ].map(t => (
           <li className="nav-item" key={t.key}>
             <button className={`nav-link ${activeTab === t.key ? 'active' : ''}`}
@@ -142,6 +192,78 @@ const Reports = () => {
           </li>
         ))}
       </ul>
+
+      {/* ── Class Students (សិស្សតាមថ្នាក់) ── */}
+      {activeTab === 'class-students' && (
+        <>
+          <div className="row mb-3">
+            <div className="col-md-4 mb-2">
+              <select className="form-select" value={selectedClass}
+                onChange={e => setSelectedClass(e.target.value)}>
+                <option value="all">— ថ្នាក់ទាំងអស់ ({classReport.totalStudents || 0} នាក់) —</option>
+                {classReport.classes.map(cls => (
+                  <option key={cls.id} value={cls.id}>{cls.name} ({cls.totalStudents} នាក់)</option>
+                ))}
+                {classReport.noClass > 0 && (
+                  <option value="none">គ្មានថ្នាក់ ({classReport.noClass} នាក់)</option>
+                )}
+              </select>
+            </div>
+            <div className="col-md-5 mb-2">
+              <input type="text" className="form-control"
+                placeholder="ស្វែងរកឈ្មោះ / អ៊ីមែល / ឈ្មោះអ្នកប្រើ..."
+                value={classSearch} onChange={e => setClassSearch(e.target.value)} />
+            </div>
+            <div className="col-md-3 mb-2 text-md-end">
+              <button className="btn btn-outline-success w-100" onClick={handleExportClassStudents}>
+                <FaFileExcel className="me-2" /> ទាញយក Excel
+              </button>
+            </div>
+          </div>
+
+          <div className="card shadow-sm">
+            <div className="card-header bg-white d-flex justify-content-between align-items-center">
+              <h6 className="mb-0"><FaUsers className="me-2" />បញ្ជីសិស្សតាមថ្នាក់</h6>
+              <span className="badge bg-primary">បង្ហាញ {classStudentsList.length} នាក់</span>
+            </div>
+            <div className="card-body p-0">
+              <div className="table-responsive">
+                <table className="table table-hover mb-0">
+                  <thead className="table-light">
+                    <tr>
+                      <th style={{ width: 50 }}>#</th>
+                      <th>ឈ្មោះពេញ</th>
+                      <th>ឈ្មោះអ្នកប្រើ</th>
+                      <th>អ៊ីមែល</th>
+                      <th>ថ្នាក់</th>
+                      <th>ស្ថានភាព</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {classStudentsList.map((s, i) => (
+                      <tr key={s.id}>
+                        <td>{i + 1}</td>
+                        <td><strong>{s.fullName}</strong></td>
+                        <td>{s.username}</td>
+                        <td>{s.email}</td>
+                        <td><span className="badge bg-info text-dark">{getClassName(s.classId)}</span></td>
+                        <td>
+                          <span className={`badge ${s.isActive ? 'bg-success' : 'bg-secondary'}`}>
+                            {s.isActive ? 'សកម្ម' : 'បិទ'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    {classStudentsList.length === 0 && (
+                      <tr><td colSpan="6" className="text-center py-4 text-muted">មិនមានទិន្នន័យ</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* ── Dashboard ── */}
       {activeTab === 'dashboard' && (

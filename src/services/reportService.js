@@ -36,6 +36,12 @@ const getRecentActivities = async () => {
   return response.data;
 };
 
+// 🎓 បញ្ជីសិស្សតាមថ្នាក់ (សម្រាប់ត្រួតពិនិត្យថាសិស្សណាបាត់ពេល import)
+const getClassStudents = async () => {
+  const response = await api.get('/admin/reports/class-students');
+  return response.data;
+};
+
 export default {
   getStatistics,
   getExamResultsReport,
@@ -43,5 +49,6 @@ export default {
   getSubjectPerformance,
   getExamAnalytics,
   getTopStudents,
-  getRecentActivities
+  getRecentActivities,
+  getClassStudents
 };
