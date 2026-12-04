@@ -329,6 +329,19 @@ const ExamManagement = () => {
         </div>
       </div>
 
+      {/* Hint — របៀបអនុញ្ញាតប្រឡងសា */}
+      <div className="alert alert-light border small d-flex align-items-start mb-4">
+        <FaRedo className="text-warning me-2 mt-1" />
+        <div>
+          <strong>ប្រឡងសា៖</strong> ដើម្បីអនុញ្ញាតឱ្យសិស្សប្រឡងម្ដងទៀត សូមចុចប៊ូតុង
+          <span className="badge bg-warning text-dark mx-1">
+            <FaRedo className="me-1" />ប្រឡងសា
+          </span>
+          នៅជួរ <strong>សកម្មភាព</strong> នៃការប្រឡងដែលចង់អនុញ្ញាត
+          (ជ្រើសសិស្ស → កំណត់ចំនួនថ្ងៃផុតកំណត់ → អនុញ្ញាត)។
+        </div>
+      </div>
+
       {/* Table */}
       <div className="card shadow-sm">
         <div className="card-body p-0">
@@ -394,11 +407,11 @@ const ExamManagement = () => {
                       <td>
                         <div className="btn-group">
                           <button
-                            className="btn btn-sm btn-outline-warning"
-                            title="អនុញ្ញាតប្រឡងសា"
+                            className="btn btn-sm btn-outline-warning text-nowrap"
+                            title="អនុញ្ញាតឱ្យសិស្សប្រឡងសា"
                             onClick={() => handleOpenRetake(exam)}
                           >
-                            <FaRedo />
+                            <FaRedo className="me-1" /> ប្រឡងសា
                           </button>
                           <button className="btn btn-sm btn-outline-primary" onClick={() => handleOpenModal(exam)}><FaEdit /></button>
                           <button className="btn btn-sm btn-outline-danger" onClick={() => handleDelete(exam.id, exam.title)}><FaTrash /></button>
