@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
-import { FaChartLine, FaUsers, FaBook, FaQuestionCircle, FaTrophy, FaClock, FaFileExcel, FaFilePdf } from 'react-icons/fa';
+import { FaChartLine, FaUsers, FaBook, FaQuestionCircle, FaTrophy, FaClock, FaFileExcel, FaFilePdf, FaRedo } from 'react-icons/fa';
 import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
 import reportService from '../../services/reportService';
@@ -26,6 +26,11 @@ const Reports = () => {
   const [classReport, setClassReport]               = useState({ classes: [], students: [], totalStudents: 0, noClass: 0 });
   const [selectedClass, setSelectedClass]           = useState('all');
   const [classSearch, setClassSearch]               = useState('');
+  // 🔄 អនុញ្ញាតប្រឡងសា (retake) ត្រង់តារាងលទ្ធផលប្រឡង
+  const [retakeRow, setRetakeRow]                   = useState(null); // row ដែលកំពុងអនុញ្ញាត
+  const [retakeDays, setRetakeDays]                 = useState(7);    // 0 = គ្មានកំណត់
+  const [retakeReason, setRetakeReason]             = useState('');
+  const [retakeSaving, setRetakeSaving]             = useState(false);
 
   useEffect(() => { loadAllData(); loadClassReport(); }, []);
 
@@ -163,6 +168,38 @@ const Reports = () => {
       toast.error('មិនអាចទាញយក PDF បានទេ', { id: 'pdf' });
     } finally {
       setPdfLoading(null);
+    }
+  };
+
+  // 🔄 អនុញ្ញាតប្រឡងសា (retake) — ពីតារាងលទ្ធផលប្រឡង
+  const handleOpenRetake = (row) => {
+    setRetakeRow(row);
+    setRetakeDays(7);
+    setRetakeReason('');
+  };
+
+  const handleCloseRetake = () => {
+    if (retakeSaving) return;
+    setRetakeRow(null);
+    setRetakeReason('');
+  };
+
+  const handleGrantRetake = async () => {
+    if (!retakeRow) return;
+    try {
+      setRetakeSaving(true);
+      const res = await examService.grantRetake(retakeRow.examId, {
+        studentId: retakeRow.studentId,
+        reason: retakeReason.trim() || null,
+        days: retakeDays === '' ? 0 : Number(retakeDays),
+      });
+      toast.success(res?.message || 'បានអនុញ្ញាតប្រឡងសាដោយជោគជ័យ');
+      setRetakeRow(null);
+      setRetakeReason('');
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'មិនអាចអនុញ្ញាតប្រឡងសាបានទេ', { duration: 6000 });
+    } finally {
+      setRetakeSaving(false);
     }
   };
 
@@ -387,6 +424,13 @@ const Reports = () => {
                 </select>
               </div>
             </div>
+            <div className="small text-muted mt-2">
+              💡 ដើម្បីឱ្យសិស្សប្រឡងម្ដងទៀត សូមចុចប៊ូតុង
+              <span className="badge bg-warning text-dark mx-1">
+                <FaRedo className="me-1" />ប្រឡងសា
+              </span>
+              នៅជួរ <strong>សកម្មភាព</strong> របស់សិស្សនោះ
+            </div>
           </div>
           <div className="card-body p-0">
             <div className="table-responsive">
@@ -396,7 +440,7 @@ const Reports = () => {
                     <th>សិស្ស</th><th>អ៊ីមែល</th><th>ថ្នាក់</th>
                     <th>ការប្រឡង</th><th>ពិន្ទុ</th><th>ភាគរយ</th>
                     <th>ថ្ងៃប្រឡង</th>
-                    <th style={{ width: 80 }}>PDF</th> {/* ✅ ថ្មី */}
+                    <th style={{ width: 175 }}>សកម្មភាព</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -413,19 +457,28 @@ const Reports = () => {
                         </span>
                       </td>
                       <td>{formatDate(r.submittedAt)}</td>
-                      {/* ✅ ប៊ូតុង PDF */}
+                      {/* ✅ ប៊ូតុង PDF + ប្រឡងសា */}
                       <td>
-                        <button
-                          className="btn btn-sm btn-outline-danger"
-                          onClick={() => handleDownloadPDF(r.id, r.studentName)}
-                          disabled={pdfLoading === r.id}
-                          title="ទាញយក PDF"
-                        >
-                          {pdfLoading === r.id
-                            ? <span className="spinner-border spinner-border-sm" />
-                            : <><FaFilePdf /> PDF</>
-                          }
-                        </button>
+                        <div className="d-flex gap-1">
+                          <button
+                            className="btn btn-sm btn-outline-danger"
+                            onClick={() => handleDownloadPDF(r.id, r.studentName)}
+                            disabled={pdfLoading === r.id}
+                            title="ទាញយក PDF"
+                          >
+                            {pdfLoading === r.id
+                              ? <span className="spinner-border spinner-border-sm" />
+                              : <><FaFilePdf /> PDF</>
+                            }
+                          </button>
+                          <button
+                            className="btn btn-sm btn-outline-warning text-nowrap"
+                            onClick={() => handleOpenRetake(r)}
+                            title="អនុញ្ញាតឱ្យសិស្សនេះប្រឡងសា"
+                          >
+                            <FaRedo className="me-1" />ប្រឡងសា
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -560,6 +613,52 @@ const Reports = () => {
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal — អនុញ្ញាតប្រឡងសា (Retake) */}
+      {retakeRow && (
+        <div className="modal show d-block" tabIndex="-1"
+          style={{ backgroundColor: 'rgba(0,0,0,0.5)', overflowY: 'auto' }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <div className="modal-content">
+              <div className="modal-header">
+                <h5 className="modal-title">
+                  <FaRedo className="me-2 text-warning" />អនុញ្ញាតប្រឡងសា
+                </h5>
+                <button type="button" className="btn-close" onClick={handleCloseRetake}></button>
+              </div>
+              <div className="modal-body">
+                <div className="alert alert-light border small mb-3">
+                  <div><strong>សិស្ស៖</strong> {retakeRow.studentName}</div>
+                  <div><strong>ការប្រឡង៖</strong> {retakeRow.examTitle}</div>
+                  <div><strong>ពិន្ទុបច្ចុប្បន្ន៖</strong> {toFixed(retakeRow.percentage)}%</div>
+                </div>
+                <div className="mb-3">
+                  <label className="form-label small fw-bold">ចំនួនថ្ងៃផុតកំណត់</label>
+                  <input type="number" min="0" className="form-control"
+                    value={retakeDays} onChange={(e) => setRetakeDays(e.target.value)} />
+                  <div className="form-text">0 = គ្មានកំណត់ថ្ងៃ</div>
+                </div>
+                <div className="mb-2">
+                  <label className="form-label small fw-bold">មូលហេតុ (ស្រេចចិត្ត)</label>
+                  <textarea className="form-control" rows="2" value={retakeReason}
+                    onChange={(e) => setRetakeReason(e.target.value)}
+                    placeholder="ឧ. សិស្សឈឺ / បញ្ហាអ៊ីនធឺណិត" />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={handleCloseRetake}
+                  disabled={retakeSaving}>បិទ</button>
+                <button type="button" className="btn btn-warning" onClick={handleGrantRetake}
+                  disabled={retakeSaving}>
+                  {retakeSaving
+                    ? <span className="spinner-border spinner-border-sm me-2" />
+                    : <FaRedo className="me-2" />}
+                  អនុញ្ញាតប្រឡងសា
+                </button>
+              </div>
             </div>
           </div>
         </div>
