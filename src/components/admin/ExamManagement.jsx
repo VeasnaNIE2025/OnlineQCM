@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { FaEdit, FaTrash, FaPlus, FaSearch, FaBook, FaRandom } from 'react-icons/fa';
+import { FaEdit, FaTrash, FaPlus, FaSearch, FaBook, FaRandom, FaRedo, FaUndo, FaUserGraduate } from 'react-icons/fa';
 import toast from 'react-hot-toast';
 import examService from '../../services/examService';
 import subjectService from '../../services/subjectService';
@@ -44,6 +44,14 @@ const ExamManagement = () => {
   const [selectedQuestions, setSelectedQuestions] = useState([]);
   const [randomMode, setRandomMode] = useState(false);
   const [numberOfQuestions, setNumberOfQuestions] = useState('');
+  // ✅ ប្រឡងសា (retake)
+  const [retakeExam, setRetakeExam] = useState(null);
+  const [retakeData, setRetakeData] = useState({ exam: null, students: [], grants: [] });
+  const [retakeLoading, setRetakeLoading] = useState(false);
+  const [retakeSaving, setRetakeSaving] = useState(false);
+  const [retakeDays, setRetakeDays] = useState(7);
+  const [retakeReason, setRetakeReason] = useState('');
+  const [retakeSearch, setRetakeSearch] = useState('');
   const [formData, setFormData] = useState({
     title: '',
     subjectId: '',
@@ -198,10 +206,88 @@ const ExamManagement = () => {
     return subject ? subject.name : 'មិនស្គាល់';
   };
 
+  /* ───────── ប្រឡងសា (retake) ───────── */
+  const loadRetakes = async (examId) => {
+    try {
+      setRetakeLoading(true);
+      const data = await examService.getExamRetakes(examId);
+      setRetakeData({
+        exam: data.exam || null,
+        students: data.students || [],
+        grants: data.grants || []
+      });
+    } catch (error) {
+      console.error('Load retakes error:', error);
+      toast.error(error?.response?.data?.message || 'មិនអាចទាញទិន្នន័យប្រឡងសាបានទេ');
+    } finally {
+      setRetakeLoading(false);
+    }
+  };
+
+  const handleOpenRetake = (exam) => {
+    setRetakeExam(exam);
+    setRetakeSearch('');
+    setRetakeReason('');
+    setRetakeDays(7);
+    setRetakeData({ exam: null, students: [], grants: [] });
+    loadRetakes(exam.id);
+  };
+
+  const handleCloseRetake = () => {
+    setRetakeExam(null);
+    setRetakeData({ exam: null, students: [], grants: [] });
+  };
+
+  const handleGrantRetake = async (student) => {
+    if (!retakeExam) return;
+    try {
+      setRetakeSaving(true);
+      const res = await examService.grantRetake(retakeExam.id, {
+        studentId: student.id,
+        reason: retakeReason || null,
+        days: retakeDays === '' ? 0 : Number(retakeDays)
+      });
+      toast.success(res.message || 'បានអនុញ្ញាតប្រឡងសា');
+      await loadRetakes(retakeExam.id);
+    } catch (error) {
+      console.error('Grant retake error:', error);
+      toast.error(error?.response?.data?.message || 'មិនអាចអនុញ្ញាតបានទេ');
+    } finally {
+      setRetakeSaving(false);
+    }
+  };
+
+  const handleRevokeRetake = async (student) => {
+    if (!student.openGrantId) return;
+    if (!window.confirm(`ដកការអនុញ្ញាតប្រឡងសារបស់ "${student.fullName}" វិញមែនទេ?`)) return;
+    try {
+      setRetakeSaving(true);
+      const res = await examService.revokeRetake(student.openGrantId);
+      toast.success(res.message || 'បានដកការអនុញ្ញាតវិញ');
+      await loadRetakes(retakeExam.id);
+    } catch (error) {
+      console.error('Revoke retake error:', error);
+      toast.error(error?.response?.data?.message || 'មិនអាចដកការអនុញ្ញាតវិញបានទេ');
+    } finally {
+      setRetakeSaving(false);
+    }
+  };
+
   const filteredExams = exams.filter(exam =>
     exam.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
     getSubjectName(exam.subjectId).toLowerCase().includes(searchTerm.toLowerCase())
   );
+
+  // ✅ ស្វែងរកសិស្សក្នុង modal ប្រឡងសា
+  const filteredRetakeStudents = (retakeData.students || []).filter((s) => {
+    const kw = retakeSearch.trim().toLowerCase();
+    if (!kw) return true;
+    return (
+      (s.fullName || '').toLowerCase().includes(kw) ||
+      (s.username || '').toLowerCase().includes(kw) ||
+      (s.className || '').toLowerCase().includes(kw)
+    );
+  });
 
   if (loading) {
     return (
@@ -307,6 +393,13 @@ const ExamManagement = () => {
                       </td>
                       <td>
                         <div className="btn-group">
+                          <button
+                            className="btn btn-sm btn-outline-warning"
+                            title="អនុញ្ញាតប្រឡងសា"
+                            onClick={() => handleOpenRetake(exam)}
+                          >
+                            <FaRedo />
+                          </button>
                           <button className="btn btn-sm btn-outline-primary" onClick={() => handleOpenModal(exam)}><FaEdit /></button>
                           <button className="btn btn-sm btn-outline-danger" onClick={() => handleDelete(exam.id, exam.title)}><FaTrash /></button>
                         </div>
@@ -408,6 +501,153 @@ const ExamManagement = () => {
                   <button type="submit" className="btn btn-primary">{editingExam ? 'រក្សាទុក' : 'បង្កើត'}</button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal — អនុញ្ញាតប្រឡងសា (Retake) */}
+      {retakeExam && (
+        <div className="modal show d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0,0,0,0.5)', overflowY: 'auto' }}>
+          <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div className="modal-content">
+              <div className="modal-header">
+                <h5 className="modal-title">
+                  <FaRedo className="me-2 text-warning" />
+                  អនុញ្ញាតប្រឡងសា — {retakeExam.title}
+                </h5>
+                <button type="button" className="btn-close" onClick={handleCloseRetake}></button>
+              </div>
+              <div className="modal-body">
+                <div className="alert alert-warning small mb-3">
+                  <strong>ចំណាំ:</strong> សិស្សដែលបានអនុញ្ញាតនឹងអាចប្រឡងម្ដងទៀតបាន
+                  ទោះការប្រឡងបានផុត <code>endDate</code> ក៏ដោយ (រហូតដល់ថ្ងៃផុតកំណត់នៃការអនុញ្ញាត)។
+                </div>
+
+                <div className="row g-2 mb-3">
+                  <div className="col-md-3">
+                    <label className="form-label small fw-bold">ផុតកំណត់ (ថ្ងៃ)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-control form-control-sm"
+                      value={retakeDays}
+                      onChange={(e) => setRetakeDays(e.target.value)}
+                      placeholder="7"
+                    />
+                    <div className="form-text" style={{ fontSize: '0.75rem' }}>0 = គ្មានកំណត់</div>
+                  </div>
+                  <div className="col-md-5">
+                    <label className="form-label small fw-bold">មូលហេតុ (ស្រេចចិត្ត)</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={retakeReason}
+                      onChange={(e) => setRetakeReason(e.target.value)}
+                      placeholder="ឧ. សិស្សឈឺ / អគ្គិសនីដាច់"
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small fw-bold">ស្វែងរកសិស្ស</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={retakeSearch}
+                      onChange={(e) => setRetakeSearch(e.target.value)}
+                      placeholder="ឈ្មោះ / ថ្នាក់"
+                    />
+                  </div>
+                </div>
+
+                {retakeLoading ? (
+                  <div className="text-center py-4">
+                    <div className="spinner-border text-primary" role="status"></div>
+                    <p className="mt-2 text-muted small">កំពុងផ្ទុក...</p>
+                  </div>
+                ) : filteredRetakeStudents.length === 0 ? (
+                  <div className="text-center py-4 text-muted">
+                    <FaUserGraduate size={32} className="mb-2" />
+                    <p className="mb-0">មិនមានសិស្សសម្រាប់ការប្រឡងនេះទេ</p>
+                  </div>
+                ) : (
+                  <div className="table-responsive">
+                    <table className="table table-sm align-middle mb-0">
+                      <thead className="table-light">
+                        <tr>
+                          <th>#</th>
+                          <th>សិស្ស</th>
+                          <th>ថ្នាក់</th>
+                          <th className="text-center">ពិន្ទុ (ចុងក្រោយ)</th>
+                          <th className="text-center">ចំនួនប្រឡង</th>
+                          <th className="text-center">ប្រឡងសា</th>
+                          <th className="text-end">សកម្មភាព</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredRetakeStudents.map((s, i) => (
+                          <tr key={s.id}>
+                            <td>{i + 1}</td>
+                            <td>
+                              <strong>{s.fullName}</strong>
+                              <div className="small text-muted">{s.username}</div>
+                            </td>
+                            <td>{s.className || '-'}</td>
+                            <td className="text-center">
+                              {s.totalScore != null ? (
+                                <>
+                                  <span className="fw-bold">{Number(s.totalScore).toFixed(1)}</span>
+                                  {s.percentage != null && (
+                                    <span className="text-muted small"> ({Number(s.percentage).toFixed(1)}%)</span>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-muted small">មិនទាន់ប្រឡង</span>
+                              )}
+                            </td>
+                            <td className="text-center">{s.attempts || 0}</td>
+                            <td className="text-center">
+                              {s.grantsOpen > 0 ? (
+                                <span className="badge bg-success">
+                                  អនុញ្ញាតរួច {s.grantsOpen}
+                                  {s.openUntil ? ` · ដល់ ${formatDate(s.openUntil)}` : ' · គ្មានកំណត់'}
+                                </span>
+                              ) : s.grantsUsed > 0 ? (
+                                <span className="badge bg-secondary">ប្រើអស់ហើយ ({s.grantsUsed})</span>
+                              ) : (
+                                <span className="badge bg-light text-dark border">មិនទាន់មាន</span>
+                              )}
+                            </td>
+                            <td className="text-end">
+                              {s.grantsOpen > 0 ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-danger"
+                                  disabled={retakeSaving}
+                                  onClick={() => handleRevokeRetake(s)}
+                                >
+                                  <FaUndo className="me-1" /> ដកវិញ
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-warning"
+                                  disabled={retakeSaving}
+                                  onClick={() => handleGrantRetake(s)}
+                                >
+                                  <FaRedo className="me-1" /> អនុញ្ញាតប្រឡងសា
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={handleCloseRetake}>បិទ</button>
+              </div>
             </div>
           </div>
         </div>

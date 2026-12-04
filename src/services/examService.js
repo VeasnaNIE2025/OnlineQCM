@@ -47,6 +47,22 @@ const deleteExam = async (id) => {
   return response.data;
 };
 
+// ========== Admin: ប្រឡងសា (retake) ==========
+const getExamRetakes = async (examId) => {
+  const response = await api.get(`/admin/exams/${examId}/retakes`);
+  return response.data;
+};
+
+const grantRetake = async (examId, data) => {
+  const response = await api.post(`/admin/exams/${examId}/retakes`, data);
+  return response.data;
+};
+
+const revokeRetake = async (id) => {
+  const response = await api.delete(`/admin/retakes/${id}`);
+  return response.data;
+};
+
 export default {
   // Student
   getAvailableExams,
@@ -58,5 +74,9 @@ export default {
   getExamById,
   createExam,
   updateExam,
-  deleteExam
+  deleteExam,
+  // Admin — ប្រឡងសា
+  getExamRetakes,
+  grantRetake,
+  revokeRetake
 };

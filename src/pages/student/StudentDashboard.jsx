@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   FaBookOpen, FaHistory, FaSignOutAlt,
-  FaClock, FaCalendarAlt, FaLock, FaCheckCircle, FaClipboardList
+  FaClock, FaCalendarAlt, FaLock, FaCheckCircle, FaClipboardList, FaRedo
 } from 'react-icons/fa';
 import toast from 'react-hot-toast';
 import studentExamService from '../../services/studentExamService';
@@ -58,23 +58,28 @@ const ExamCard = ({ exam, alreadyTaken, onStart }) => {
   const now        = new Date();
   const notStarted = now < startDate;
   const expired    = now > endDate;
+  // ✅ Admin អនុញ្ញាតប្រឡងសា → បើកឱ្យប្រឡងបាន ទោះបានប្រឡងរួច/អស់ពេល
+  const retakeAvailable = !!exam.retakeAvailable;
   const countdown  = useCountdown(notStarted ? exam.startDate : null);
   const pad = (n) => String(n).padStart(2, '0');
 
-  let statusBadge = null;
-  if (alreadyTaken) {
-    statusBadge = <span className="badge bg-success mb-2"><FaCheckCircle className="me-1" />បានប្រឡងរួចហើយ</span>;
-  } else if (expired) {
-    statusBadge = <span className="badge bg-secondary mb-2">អស់ពេល</span>;
-  } else if (notStarted) {
-    statusBadge = <span className="badge bg-warning text-dark mb-2"><FaClock className="me-1" />មិនទាន់ដល់ម៉ោង</span>;
-  } else {
-    statusBadge = <span className="badge bg-primary mb-2">កំពុងបើក</span>;
-  }
+  const statusBadge = retakeAvailable ? (
+    <span className="badge bg-warning text-dark mb-2">
+      <FaRedo className="me-1" />ការប្រឡងសា (អនុញ្ញាតដោយគ្រូ)
+    </span>
+  ) : alreadyTaken ? (
+    <span className="badge bg-success mb-2"><FaCheckCircle className="me-1" />បានប្រឡងរួចហើយ</span>
+  ) : expired ? (
+    <span className="badge bg-secondary mb-2">អស់ពេល</span>
+  ) : notStarted ? (
+    <span className="badge bg-warning text-dark mb-2"><FaClock className="me-1" />មិនទាន់ដល់ម៉ោង</span>
+  ) : (
+    <span className="badge bg-primary mb-2">កំពុងបើក</span>
+  );
 
   return (
     <div className="col-md-6 col-lg-4 mb-4">
-      <div className={`card shadow-sm h-100 ${alreadyTaken ? 'border-success' : notStarted ? 'border-warning' : ''}`}>
+      <div className={`card shadow-sm h-100 ${retakeAvailable ? 'border-warning' : alreadyTaken ? 'border-success' : notStarted ? 'border-warning' : ''}`}>
         <div className="card-body d-flex flex-column">
           <div>{statusBadge}</div>
           <h5 className="card-title">{exam.title}</h5>
@@ -89,7 +94,13 @@ const ExamCard = ({ exam, alreadyTaken, onStart }) => {
             <div><FaCalendarAlt className="me-2" />បញ្ចប់: {formatCambodiaDate(exam.endDate)}</div>
           </div>
 
-          {notStarted && countdown && (
+          {retakeAvailable && alreadyTaken && (
+            <div className="alert alert-warning py-2 px-3 mb-2 small">
+              អ្នកបានប្រឡងរួចហើយ ប៉ុន្តែគ្រូបានអនុញ្ញាតឱ្យអ្នក <strong>ប្រឡងសាម្ដងទៀត</strong>។
+            </div>
+          )}
+
+          {notStarted && countdown && !retakeAvailable && (
             <div className="alert alert-warning py-2 px-3 mb-2 text-center">
               <small className="d-block text-muted mb-1">ចាប់ផ្តើមក្នុង</small>
               <span className="fw-bold fs-5 font-monospace">
@@ -99,7 +110,11 @@ const ExamCard = ({ exam, alreadyTaken, onStart }) => {
           )}
 
           <div className="mt-auto">
-            {alreadyTaken ? (
+            {retakeAvailable ? (
+              <button className="btn btn-warning w-100" onClick={() => onStart(exam)}>
+                <FaRedo className="me-2" />ចាប់ផ្តើមប្រឡងសា
+              </button>
+            ) : alreadyTaken ? (
               <button className="btn btn-success w-100" disabled>
                 <FaCheckCircle className="me-2" />បានប្រឡងរួចហើយ
               </button>
