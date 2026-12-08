@@ -67,12 +67,13 @@ const exportSubjectPerformance = async () => {
   return response.data;
 };
 
-// ── PDF export ────────────────────────────────────────────────
-const downloadExamResultPDF = async (resultId) => {
-  const response = await api.get(`/admin/export/result/${resultId}/pdf`, {
-    responseType: 'blob'
-  });
-  return response.data;
+// ── Result report (JSON → បង្ហាញ/បោះពុម្ពជា PDF នៅ frontend) ───────
+// ❗ Backend (Cloudflare Workers) មិនអាចបង្កើត PDF អក្សរខ្មែរបានទេ
+//    ដូច្នេះវាផ្ញើ JSON មកវិញ ហើយ `utils/examResultReport.js` បង្ហាញជា A4
+//    រួចប្រើ "បោះពុម្ព → រក្សាទុកជា PDF" របស់ Browser។
+const getExamResultReport = async (resultId) => {
+  const response = await api.get(`/admin/export/result/${resultId}/pdf`);
+  return response.data; // { result, answers }
 };
 
 // ── Download helper ───────────────────────────────────────────
@@ -91,6 +92,6 @@ export default {
   exportExamResults,
   exportStudentPerformance,
   exportSubjectPerformance,
-  downloadExamResultPDF,
+  getExamResultReport,
   downloadFile
 };

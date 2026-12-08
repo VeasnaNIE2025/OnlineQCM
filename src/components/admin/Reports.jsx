@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import reportService from '../../services/reportService';
 import examService from '../../services/examService';
 import exportService from '../../services/exportService';
+import { printExamResultReport } from '../../utils/examResultReport';
 
 const toFixed = (val, digits = 1) => parseFloat(val || 0).toFixed(digits);
 
@@ -156,16 +157,37 @@ const Reports = () => {
     } catch { toast.error('មិនអាចទាញយកឯកសារបានទេ', { id: 'export' }); }
   };
 
-  // ── PDF handler ──
-  const handleDownloadPDF = async (resultId, studentName) => {
+  // ── របាយការណ៍ PDF ──
+  // ❗ Backend (Workers) ផ្ញើ JSON មក មិនមែន PDF ទេ → យើងបង្ហាញជា A4 រួចបោះពុម្ព
+  //    ("Save as PDF") ដើម្បីឱ្យអក្សរខ្មែរចេញត្រឹមត្រូវ ១០០%។
+  const handleDownloadPDF = async (resultId) => {
+    // បើកវីនដូជាមុន (synchronously) ដើម្បីកុំឱ្យ browser ទប់ស្កាត់ popup
+    const preview = window.open('', '_blank');
+    if (!preview) {
+      toast.error('Browser បានទប់ស្កាត់ popup — សូមអនុញ្ញាត popup សម្រាប់គេហទំព័រនេះ', { duration: 6000 });
+      return;
+    }
+
     try {
       setPdfLoading(resultId);
-      toast.loading('កំពុងបង្កើត PDF...', { id: 'pdf' });
-      const data = await exportService.downloadExamResultPDF(resultId);
-      exportService.downloadFile(data, `លទ្ធផល_${studentName}_${Date.now()}.pdf`);
-      toast.success('ទាញយក PDF បានជោគជ័យ!', { id: 'pdf' });
-    } catch {
-      toast.error('មិនអាចទាញយក PDF បានទេ', { id: 'pdf' });
+      preview.document.write(
+        '<p style="font-family:sans-serif;padding:24px">កំពុងបង្កើតរបាយការណ៍...</p>'
+      );
+      toast.loading('កំពុងបង្កើតរបាយការណ៍ PDF...', { id: 'pdf' });
+
+      const data = await exportService.getExamResultReport(resultId);
+      if (!data || !data.result) throw new Error('មិនមានទិន្នន័យលទ្ធផលប្រឡង');
+
+      const win = printExamResultReport(data, preview);
+      if (!win) throw new Error('មិនអាចបើកវីនដូរបាយការណ៍បានទេ');
+
+      toast.success('របាយការណ៍រួចរាល់ — ជ្រើស "Save as PDF"', { id: 'pdf', duration: 5000 });
+    } catch (error) {
+      try { preview.close(); } catch { /* ignore */ }
+      toast.error(
+        error?.response?.data?.message || error?.message || 'មិនអាចបង្កើតរបាយការណ៍ PDF បានទេ',
+        { id: 'pdf', duration: 6000 }
+      );
     } finally {
       setPdfLoading(null);
     }
@@ -462,9 +484,9 @@ const Reports = () => {
                         <div className="d-flex gap-1">
                           <button
                             className="btn btn-sm btn-outline-danger"
-                            onClick={() => handleDownloadPDF(r.id, r.studentName)}
+                            onClick={() => handleDownloadPDF(r.id)}
                             disabled={pdfLoading === r.id}
-                            title="ទាញយក PDF"
+                            title="មើលរបាយការណ៍ / រក្សាទុកជា PDF"
                           >
                             {pdfLoading === r.id
                               ? <span className="spinner-border spinner-border-sm" />
